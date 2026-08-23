@@ -8,11 +8,6 @@ venv/
 .vscode/
 .idea/
 
-# large binaries and generated output
-models/*.task
+# temporary downloads
 models/*.part
-models/*.joblib
-data/landmarks.csv
 data/images/
-reports/*.png
-reports/metrics.json
