@@ -1,251 +1,205 @@
-# HastaMudra 🪷
+# Hasta
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![MediaPipe Tasks](https://img.shields.io/badge/MediaPipe-Tasks_1.0+-00C0FF.svg)](https://developers.google.com/mediapipe)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.3+-F7931E.svg)](https://scikit-learn.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Author](https://img.shields.io/badge/Author-ishaj306-purple.svg)](https://github.com/ishaj306)
-
-**HastaMudra** is a computer-vision and machine-learning framework for recognizing classical Kathak hand gestures (*Asamyukta Hastas*), complete with an interactive, real-time learning mode that provides instant geometric feedback and posture grading against formal biomechanical definitions.
-
----
-
-## 🌟 Key Highlights
-
-- **Invariant Feature Pipeline**: Automatically eliminates variations in camera distance (scale), hand position (translation), wrist angle (3D rotation), and chirality (left vs. right hand mirroring).
-- **119-Dimensional Hand Descriptor**: Combines canonicalised 3D landmark coordinates, 15 joint bend angles, finger extension & curl ratios, pairwise fingertip distances, and inter-finger spread angles.
-- **Honest Grouped Evaluation**: Implements **Leave-One-Subject-Out (LOSO)** validation and `StratifiedGroupKFold` cross-validation to prevent subject-leakage and measure genuine generalization across unseen hands.
-- **Model Comparison**: Benchmarks Random Forest, Calibrated Support Vector Machines (SVM), K-Nearest Neighbors (KNN), Logistic Regression, and Decision Trees.
-- **Interactive Learning & Tutoring Mode**: Real-time webcam feedback that individually evaluates each finger's posture (extended, folded, touching, separated) to guide learners toward correct execution.
-- **Dataset Collection & Ingestion Tools**: Built-in CLI tools for webcam recording (`hasta.collect`) and batch processing of existing labelled image datasets (`hasta.ingest`).
-
----
-
-## 🏗️ Architecture & Pipeline
+Computer-vision recognition of **Kathak Hasta Mudras** — 52 classes across two
+categories — with a learning mode that grades a performed single-hand gesture
+against a measurable definition.
 
 ```
-┌─────────────────┐     ┌──────────────────────┐     ┌────────────────────────┐
-│  Camera Frame / │ ──▶ │ MediaPipe Hand Tasks │ ──▶ │  21 3D World Landmarks │
-│   Input Image   │     │  (Landmark Detector) │     │     (Metric Units)     │
-└─────────────────┘     └──────────────────────┘     └────────────────────────┘
-                                                                  │
-                                                                  ▼
-┌─────────────────┐     ┌──────────────────────┐     ┌────────────────────────┐
-│ Classification  │ ◀── │  ML Classifiers      │ ◀── │ Canonical Invariant    │
-│  & Feedback     │     │  (RF / SVM / KNN...) │     │ Feature Vector (119-D) │
-└─────────────────┘     └──────────────────────┘     └────────────────────────┘
+camera ─▶ hand detection ─▶ landmarks ─▶ features ─▶ classifier ─▶ mudra + Kathak use
+                                  │
+                    1 hand ───────┴─────── 2 hands
+                       │                      │
+              Asamyukta model         Samyukta model
+              RIGHT / LEFT hand         BOTH HANDS
 ```
 
-### The Invariant Geometric Pipeline
+## Vocabulary
 
-Raw 2D/3D coordinates from computer-vision detectors vary wildly based on how the performer stands relative to the camera. `hasta/features.py` eliminates these nuisance variables:
-
-| Nuisance Variable | Method of Removal |
-|---|---|
-| **Translation (Position)** | Expressed relative to the wrist origin $(0, 0, 0)$. |
-| **Scale (Distance / Hand Size)** | Normalized by the palm length ($\|\text{wrist} \to \text{middle knuckle}\|$). |
-| **3D Rotation (Camera Angle)** | Rotated into an orthonormal coordinate system defined by the hand itself. |
-| **Chirality (Handedness)** | Left hands are reflected across the sagittal palm plane onto standard right hands. |
-
----
-
-## 📜 Supported Hastas (Asamyukta Hastas)
-
-Version 1 includes ten fundamental single-hand gestures (*Asamyukta Hastas*):
-
-| Hasta | Display Name | Physical Configuration | Confusable Pairs |
+| Category | Hands | Count | Model |
 |---|---|---|---|
-| `pataka` | **Pataka** | All 4 fingers extended and joined together; thumb bent touching index base. Palm flat. | Tripataka, Ardhachandra |
-| `tripataka` | **Tripataka** | Like Pataka, but ring finger is bent down. Index, middle, and little fingers extended. | Pataka, Ardhapataka |
-| `ardhapataka` | **Ardhapataka** | Ring and little fingers bent down; index and middle fingers extended together. | Tripataka, Kartarimukha |
-| `kartarimukha` | **Kartarimukha** | Index and middle fingers extended and separated (scissors shape); ring and little folded. | Ardhapataka |
-| `mayura` | **Mayura** | Tip of ring finger touches tip of thumb; index, middle, and little fingers extended. | Katakamukha |
-| `ardhachandra` | **Ardhachandra** | All 4 fingers extended together; thumb stretched outward forming a crescent. | Pataka |
-| `mushti` | **Mushti** | All 4 fingers folded into the palm; thumb pressed across them (closed fist). | Shikhara, Kapittha |
-| `shikhara` | **Shikhara** | Like Mushti (fist), but thumb raised vertically upright. | Mushti, Kapittha |
-| `kapittha` | **Kapittha** | Like Shikhara, but index finger bent over pressing the tip of the raised thumb. | Shikhara, Katakamukha |
-| `katakamukha` | **Katakamukha** | Tips of index and middle fingers meet thumb tip; ring and pinky extended and slightly curved. | Kapittha, Mayura |
+| **Asamyukta Hasta** | single | 28 | `models/hasta_clf.joblib` |
+| **Samyukta Hasta** | two | 24 | `models/hasta_samyukta_clf.joblib` |
+
+The full list, with an editable Kathak *viniyoga* (use) for each, lives in
+[hasta/hastas.py](hasta/hastas.py). The number of hands routes recognition
+automatically: one hand → Asamyukta model, two hands → Samyukta model.
+
+**Two hands are one mudra, not two.** A Samyukta hasta has its own feature
+representation (each hand's shape *plus* how the hands are arranged relative to
+each other) and its own classifier — it is never two independent single-hand
+predictions. This is why it is a separate model and a separate dataset file,
+trained separately.
+
+## Status
+
+- Verified end to end on synthetic data: `python -m hasta.selftest` passes all
+  six checks (invariance, single-hand train/predict, handedness swap logic,
+  two-hand train/predict).
+- The original 8-class single-hand model and its CSV still load unchanged —
+  the extension is additive.
+- **No real Samyukta data yet, and only 8 of 28 Asamyukta classes recorded.**
+  Collecting the rest is the work below. Every accuracy figure comes from your
+  own recordings.
+
+> **Work in progress.** The trained models and the collected datasets for all 52
+> classes will be added here soon — I'm training the models and adding the data
+> accordingly. Until then, treat this repo as the pipeline and the currently
+> recorded subset only.
 
 ---
 
-## 🚀 Getting Started
-
-### 1. Prerequisites & Installation
-
-Clone the repository and install the dependencies:
+## Setup
 
 ```bash
-git clone https://github.com/ishaj306/HastaMudra.git
-cd HastaMudra
 pip install -r requirements.txt
 ```
-
-### 2. Download the MediaPipe Landmarker Model
-
-MediaPipe 1.0+ requires the official `hand_landmarker.task` file. Download it with the included setup script (~7.5 MB):
 
 ```bash
 python setup_model.py
 ```
 
-### 3. Run Self-Tests
-
-Verify the complete math pipeline, CSV serialization, model training, and invariant coordinate transformations using procedural synthetic skeletons (no camera required):
+Downloads the MediaPipe `hand_landmarker.task` bundle (mediapipe 1.0 removed the
+old `mp.solutions.hands` API, so the model loads from disk). Then check the
+plumbing without a camera:
 
 ```bash
 python -m hasta.selftest
 ```
 
+Every command prints a few MediaPipe startup lines to stderr (`oneDNN custom
+operations are on`, `Feedback manager requires a model...`). They come from its
+C++ layer and cannot be turned off. Ignore them.
+
 ---
 
-## 💻 Workflow & CLI Usage
-
-### Step 1: Collect Data
-
-To build an honest dataset, record multiple subjects. The `--subject` argument groups samples to ensure cross-subject evaluation:
+## Step 0 — Calibrate handedness (once per camera)
 
 ```bash
-# Capture 150 frames of Pataka for subject 'isha'
-python -m hasta.collect --subject isha --hasta pataka --samples 150
+python -m hasta.calibrate_hand
 ```
 
-**Controls**:
-- `SPACE` — Start / pause recording
-- `[` / `]` — Cycle through Hastas
-- `q` — Save and quit
+Raise your **physical right hand**; the tool measures how MediaPipe labels it on
+your camera and writes the correction to `.hasta.json`. After this, your right
+hand reads **RIGHT HAND** everywhere.
 
-> **Tip**: While recording, vary your distance, rotate your wrist, and move around the frame to capture natural variation.
+Why it exists: the preview is selfie-mirrored, and MediaPipe's handedness
+convention depends on mirroring and varies by build — on this one it reports the
+*opposite* hand, which is why the old data came out almost all "Left". The
+correction is applied only to the **reported label**; it never touches the
+features, so recognition accuracy is identical either way. (Default is "swap
+on", which is already correct for the camera this was built against — calibrate
+to be sure.)
 
-#### Ingesting Pre-Existing Photos
-If you have folders of images arranged as `data/images/<hasta_name>/*.jpg`:
+---
+
+## Step 1 — Collect
+
+Single-hand, one hand at a time so left and right stay cleanly separated:
 
 ```bash
-python -m hasta.ingest --subject dataset_v1
+python -m hasta.collect --subject isha --hasta pataka --hand right
+python -m hasta.collect --subject isha --hasta pataka --hand left
 ```
 
----
-
-### Step 2: Train & Evaluate Classifiers
-
-Train models, run group-stratified cross-validation, and perform Leave-One-Subject-Out (LOSO) testing:
+Two-hand:
 
 ```bash
-# Benchmark all models (Random Forest, SVM, KNN, Logistic Regression, Decision Tree)
-python -m hasta.train
-
-# Force a specific model architecture (e.g. Random Forest)
-python -m hasta.train --model rf
-
-# Include camera-relative orientation features
-python -m hasta.train --use-orientation
+python -m hasta.collect --category samyukta --subject isha --hasta anjali
 ```
 
-Training exports:
-- `models/hasta_clf.joblib`: Serialized trained pipeline
-- `reports/metrics.json`: Detailed classification report and F1-scores
-- `reports/confusion_cv.png` & `reports/confusion_loso.png`: Confusion matrices
+`SPACE` records, `[` / `]` move between mudras *in the chosen category*, `q`
+saves. The tool warns and refuses to record when the detected hand side does not
+match `--hand`, or when both hands are not visible for a Samyukta capture.
 
----
+**Move while recording** — distance, wrist rotation, position in frame. And
+record more than one person: `--subject` is what makes the evaluation in Step 2
+honest. Single-hand data lands in `data/landmarks.csv`, two-hand in
+`data/landmarks_samyukta.csv`.
 
-### Step 3: Real-Time Recognition & Learning Mode
-
-#### Standard Live Classifier
-Launch live recognition with your webcam:
+## Step 2 — Train (retrain after every collection session)
 
 ```bash
-python -m hasta.realtime
+python -m hasta.train                       # single-hand (Asamyukta)
+python -m hasta.train --category samyukta    # two-hand (Samyukta)
 ```
 
-#### Interactive Tutoring / Learning Mode
-In Learning Mode, the application displays target Hastas, inspects each finger geometrically, and shows tick marks or correction hints until the pose is held accurately:
+A model only knows the classes present when it was trained, so **collecting new
+data does not update the model — you must retrain.** Each run compares five
+classifiers, picks the best by grouped cross-validation, and reports the number
+that matters (see below). Outputs go to `reports/` (`_samyukta` suffix for the
+two-hand run).
+
+## Step 3 — Recognise
 
 ```bash
-python -m hasta.realtime --learn
+python -m hasta.realtime            # live: routes 1-hand vs 2-hand automatically
+python -m hasta.realtime --learn    # learning mode (single-hand)
+python -m hasta.predict photo.jpg --show
 ```
 
-```
-LEARNING MODE — Target: TRIPATAKA
-  [✔] index extended
-  [✔] middle extended
-  [✘] ring is extended, should be folded
-  [✔] pinky extended
-  [✔] thumb bent
-```
-
-**Live Controls**:
-- `l` — Toggle between Normal and Learning modes
-- `n` — Skip to next Hasta in learning mode
-- `q` — Quit
-
-#### Single Image Prediction
-Predict a single image from the command line:
-
-```bash
-python -m hasta.predict path/to/photo.jpg --show
-```
+The live panel shows **MUDRA · TYPE (Asamyukta/Samyukta) · HAND(S)
+(Right/Left/Both) · CONFIDENCE · KATHAK USE**. Learning mode names a single-hand
+mudra and ticks off each requirement as you get it right.
 
 ---
 
-## 📁 Repository Structure
+## Evaluation: the one rule
+
+**Do not report a single accuracy number.** With more than one subject, training
+runs **leave-one-subject-out** — train on some people, test on a person the model
+has never seen — and that is the headline. A model scoring 0.99 within-subject
+and 0.55 across subjects has learned *hands*, not *mudras*. With one subject,
+`train.py` prints a warning and labels its own score untrustworthy. Confusion
+matrices (text + `reports/confusion_*.png`) show which mudras get mixed up.
+
+## How the features work
+
+Single-hand features remove everything that isn't the pose — position (relative
+to wrist), size (÷ palm length), camera angle (rotated into a hand-built frame),
+and left/right (mirrored to a common chirality). 119 columns: canonicalised
+coordinates plus joint angles, extension ratios, fingertip distances, and splay
+angles. Two-hand features are the two single-hand shape vectors (224 columns)
+plus a 12-column inter-hand block — separation, relative palm orientation,
+closest fingertip approach — measured from image landmarks because MediaPipe's
+world landmarks are centred per hand and share no origin.
+
+## Cultural note
+
+The Kathak *use* descriptions in `hastas.py` are editable reference text, marked
+`verified=False`. They are context-dependent and vary between gharanas, gurus and
+texts — treat them as a starting point to edit against your own syllabus, not
+doctrine, and do not let a language model rewrite them. This is a practice aid,
+not a substitute for a guru, and one computational classification does not
+represent every Kathak tradition.
+
+## Layout
 
 ```
-HastaMudra/
-├── hasta/
-│   ├── __init__.py        # Package initialization & versioning
-│   ├── config.py          # Paths, model URLs, and constants
-│   ├── hastas.py          # Hasta definitions, categories & cultural metadata
-│   ├── landmarks.py       # MediaPipe HandLandmarker wrapper
-│   ├── features.py        # 119-D invariant feature extraction & canonical framing
-│   ├── dataset.py         # Dataset schema and CSV read/write utilities
-│   ├── collect.py         # Interactive webcam dataset collector
-│   ├── ingest.py          # Bulk image directory feature extractor
-│   ├── train.py           # Model training, LOSO evaluation & metrics reporting
-│   ├── recognizer.py      # Runtime model loader and probability inference
-│   ├── feedback.py        # Geometric posture grading for learning mode
-│   ├── predict.py         # Single image prediction CLI
-│   ├── realtime.py        # Real-time webcam GUI & learning overlay
-│   └── selftest.py        # End-to-end synthetic validation suite
-├── data/
-│   ├── images/            # Directory for raw training images (<hasta>/*.jpg)
-│   └── landmarks.csv      # Extracted 119-D feature dataset with subject labels
-├── models/
-│   ├── hand_landmarker.task # MediaPipe landmark model (fetched via setup_model.py)
-│   └── hasta_clf.joblib   # Trained scikit-learn classifier pipeline
-├── reports/               # Evaluation metrics (JSON) & confusion matrix plots
-├── requirements.txt       # Python dependencies
-├── setup_model.py         # Model download helper script
-├── LICENSE                # MIT License
-└── README.md              # Project documentation
+hasta/
+  config.py        paths, model URLs, handedness setting
+  hastas.py        52 classes (28 Asamyukta + 24 Samyukta) + Kathak uses
+  landmarks.py     MediaPipe wrapper; physical_side() handedness correction
+  features.py      single-hand (119) and two-hand pair (236) features
+  dataset.py       single + two-hand CSV IO
+  collect.py       webcam collection: --category, --hand
+  calibrate_hand.py  one-time handedness calibration -> .hasta.json
+  ingest.py        labelled image folder -> single-hand features
+  train.py         --category asamyukta|samyukta, LOSO evaluation
+  recognizer.py    Recognizer + SamyuktaRecognizer + load_recognizers()
+  feedback.py      geometric grading for single-hand learning mode
+  predict.py       single-image CLI (routes 1 vs 2 hands)
+  realtime.py      live camera + learning mode
+  selftest.py      synthetic end-to-end check (six checks)
+data/    landmarks.csv, landmarks_samyukta.csv, images/
+models/  hand_landmarker.task, hasta_clf.joblib, hasta_samyukta_clf.joblib
+reports/ metrics*.json, confusion_*.png
 ```
 
----
+## Not built yet
 
-## 📊 Evaluation Principles
-
-> **The Golden Rule**: *Never evaluate hand gesture recognition on a single random split.*
-
-Because consecutive frames of the same person are strongly correlated, random train/test splits lead to artificially high accuracy (>99%) while failing completely on new users. 
-
-`HastaMudra` requires subject-aware validation:
-1. **`StratifiedGroupKFold`**: Ensures that all samples from any given subject stay entirely within either train or test folds.
-2. **Leave-One-Subject-Out (LOSO)**: Trains on $N-1$ subjects and tests on the remaining unseen subject, guaranteeing real-world generalization metrics.
-
----
-
-## 🏛️ Cultural Context
-
-Hand gestures (*Hastas* or *Mudras*) form the core communicative vocabulary of classical Indian dances such as Kathak and Bharatanatyam, documented in foundational texts like the *Natya Shastra* and *Abhinaya Darpana*. 
-
-In this repository, the mechanical configurations in `hastas.py` describe the physical hand shapes for machine learning classification. Cultural meanings vary across Gharanas (traditions) and lineages. Every entry is open for collaborative refinement with dance gurus and practitioners.
-
----
-
-## 👤 Author
-
-- **ishaj306** ([GitHub Profile](https://github.com/ishaj306))
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+Geometric learning-mode requirements exist for the original 10 single-hand
+mudras (the other 18, and all Samyukta, still recognise and display — they just
+are not graded in learning mode until requirements are added in
+[hasta/feedback.py](hasta/feedback.py)). Also deferred: Gemini explanations,
+web/mobile UI, temporal sequence models. First make the 52-class classifier work
+on people it has never seen.

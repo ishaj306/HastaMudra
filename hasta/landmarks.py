@@ -69,6 +69,22 @@ def _to_array(landmarks) -> np.ndarray:
     return np.array([[lm.x, lm.y, lm.z] for lm in landmarks], dtype=np.float32)
 
 
+def physical_side(handedness_raw: str, swap: bool | None = None) -> str:
+    """Map MediaPipe's raw handedness label to the performer's PHYSICAL hand.
+
+    The preview is selfie-flipped and this build reports the opposite hand, so
+    by default (``config.SWAP_HANDEDNESS``) the label is swapped. This affects
+    only the reported side; it never touches the features, so classification is
+    identical whichever way it is set. Calibrate with ``hasta.calibrate_hand``.
+    """
+    if swap is None:
+        swap = config.SWAP_HANDEDNESS
+    is_left = handedness_raw.lower().startswith("l")
+    if swap:
+        is_left = not is_left
+    return "Left" if is_left else "Right"
+
+
 class HandDetector:
     """Thin wrapper over HandLandmarker. Use as a context manager."""
 

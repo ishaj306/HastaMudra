@@ -43,7 +43,7 @@ from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
 from . import config, dataset
-from .features import FEATURE_COLUMNS, SHAPE_COLUMNS
+from .features import FEATURE_COLUMNS, PAIR_COLUMNS, SHAPE_COLUMNS
 from .hastas import display
 
 MIN_SAMPLES_PER_CLASS = 15
@@ -145,7 +145,7 @@ def save_confusion_plot(cm: np.ndarray, labels, path) -> None:
 
 
 # --------------------------------------------------------------------------
-def leave_one_subject_out(model: Pipeline, X, y, groups, labels) -> dict:
+def leave_one_subject_out(model: Pipeline, X, y, groups, labels, suffix="") -> dict:
     """The number that actually matters. Requires >= 2 subjects."""
     splitter = LeaveOneGroupOut()
     per_subject: dict[str, float] = {}
@@ -167,26 +167,41 @@ def leave_one_subject_out(model: Pipeline, X, y, groups, labels) -> dict:
 
     scores = print_scores("Pooled across all held-out subjects", all_true, all_pred, labels)
     cm = print_confusion(all_true, all_pred, labels)
-    save_confusion_plot(cm, labels, config.REPORT_DIR / "confusion_loso.png")
+    save_confusion_plot(cm, labels, config.REPORT_DIR / f"confusion_loso{suffix}.png")
     return {"per_subject": per_subject, **scores}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Train the Hasta classifier.")
-    parser.add_argument("--csv", default=str(config.LANDMARK_CSV))
+    parser.add_argument("--category", default="asamyukta",
+                        choices=["asamyukta", "samyukta"],
+                        help="single-hand (asamyukta) or two-hand (samyukta) model")
+    parser.add_argument("--csv", default=None,
+                        help="defaults to the CSV for the chosen category")
     parser.add_argument("--model", default="auto",
                         choices=["auto", "rf", "svm", "knn", "logreg", "tree"])
     parser.add_argument("--use-orientation", action="store_true",
-                        help="include camera-relative palm orientation as input features")
+                        help="asamyukta only: add camera-relative palm orientation features")
     parser.add_argument("--test-size", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--out", default=str(config.CLASSIFIER_PATH))
+    parser.add_argument("--out", default=None,
+                        help="defaults to the model path for the chosen category")
     args = parser.parse_args()
 
-    df = dataset.load(args.csv)
+    samyukta = args.category == "samyukta"
+    csv_path = args.csv or (config.SAMYUKTA_CSV if samyukta else config.LANDMARK_CSV)
+    out_path = args.out or (config.SAMYUKTA_CLASSIFIER_PATH if samyukta
+                            else config.CLASSIFIER_PATH)
+
+    suffix = "" if args.category == "asamyukta" else "_samyukta"
+    print(f"Category: {args.category}")
+    df = dataset.load_pair(csv_path) if samyukta else dataset.load(csv_path)
     check_dataset(df)
 
-    columns = FEATURE_COLUMNS if args.use_orientation else SHAPE_COLUMNS
+    if samyukta:
+        columns = PAIR_COLUMNS
+    else:
+        columns = FEATURE_COLUMNS if args.use_orientation else SHAPE_COLUMNS
     X = df[columns].to_numpy(dtype=np.float32)
     y = df["label"].astype(str).to_numpy()
     groups = df["subject"].astype(str).to_numpy()
@@ -231,9 +246,9 @@ def main() -> int:
         f"Held-out random split ({len(y_test)} samples)",
         y_test, fitted.predict(X_test), labels)
     cm = print_confusion(y_test, fitted.predict(X_test), labels)
-    save_confusion_plot(cm, labels, config.REPORT_DIR / "confusion_holdout.png")
+    save_confusion_plot(cm, labels, config.REPORT_DIR / f"confusion_holdout{suffix}.png")
 
-    loso = leave_one_subject_out(best_model, X, y, groups, labels) if multi_subject else None
+    loso = leave_one_subject_out(best_model, X, y, groups, labels, suffix) if multi_subject else None
     if loso is None:
         print("\n--- Leave-one-subject-out skipped: only one subject in the dataset ---")
 
@@ -241,6 +256,7 @@ def main() -> int:
     final = build_models(args.seed)[best_name].fit(X, y)
     metadata = {
         "model": best_name,
+        "category": args.category,
         "feature_columns": columns,
         "classes": labels,
         "n_samples": int(len(y)),
@@ -250,10 +266,10 @@ def main() -> int:
         "holdout": holdout,
         "loso": loso,
     }
-    joblib.dump({"pipeline": final, "metadata": metadata}, args.out)
-    (config.REPORT_DIR / "metrics.json").write_text(json.dumps(metadata, indent=2))
-    print(f"\nSaved model -> {args.out}")
-    print(f"Saved metrics -> {config.REPORT_DIR / 'metrics.json'}")
+    joblib.dump({"pipeline": final, "metadata": metadata}, out_path)
+    (config.REPORT_DIR / f"metrics{suffix}.json").write_text(json.dumps(metadata, indent=2))
+    print(f"\nSaved model -> {out_path}")
+    print(f"Saved metrics -> {config.REPORT_DIR / f'metrics{suffix}.json'}")
 
     headline = loso["macro_f1"] if loso else holdout["macro_f1"]
     kind = "unseen-person macro-F1" if loso else "within-subject macro-F1 (not trustworthy)"

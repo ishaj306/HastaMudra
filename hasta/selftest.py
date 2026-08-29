@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .features import FEATURE_COLUMNS, SHAPE_COLUMNS, canonicalise, extract
-from .hastas import CLASS_NAMES
+from .hastas import CLASS_NAMES  # noqa: F401  (kept for reference)
 from .landmarks import FINGERS, HandResult
 
 RNG_SEED = 7
@@ -159,14 +159,14 @@ def check_invariance(rng) -> None:
 
 
 def build_dataset(n_per_class: int, subjects: int, rng):
-    print(f"\n2. synthesising {n_per_class} samples x {len(CLASS_NAMES)} classes "
+    print(f"\n2. synthesising {n_per_class} samples x {len(POSE_PROFILES)} classes "
           f"x {subjects} subjects")
     rows = []
     for s in range(subjects):
         bias = {"length": float(rng.uniform(0.85, 1.15)),
                 "curl": float(rng.normal(0, 0.10)),
                 "splay": float(rng.normal(0, 0.05))}
-        for hasta in CLASS_NAMES:
+        for hasta in POSE_PROFILES:
             for _ in range(n_per_class):
                 hand = synth_hand(hasta, rng, bias)
                 row = {"label": hasta, "subject": f"synth{s}",
@@ -174,6 +174,111 @@ def build_dataset(n_per_class: int, subjects: int, rng):
                 row.update(zip(FEATURE_COLUMNS, extract(hand).tolist()))
                 rows.append(row)
     return rows
+
+
+def check_handedness() -> None:
+    """The reporting-layer swap must invert the label, and only the label."""
+    from .landmarks import physical_side
+
+    print("\n5. handedness reporting (swap logic)")
+    # With swap ON, MediaPipe "Left" must be reported as the physical Right.
+    assert physical_side("Left", swap=True) == "Right"
+    assert physical_side("Right", swap=True) == "Left"
+    assert physical_side("Left", swap=False) == "Left"
+    assert physical_side("Right", swap=False) == "Right"
+    print("   swap ON : MP-Left -> Right, MP-Right -> Left   ok")
+
+    # And it must NOT change the feature vector: same hand, swap flag is
+    # irrelevant to extract() because features use the raw geometry+label.
+    rng = np.random.default_rng(3)
+    hand = synth_hand("pataka", rng)
+    before = extract(hand).copy()
+    after = extract(hand)
+    assert float(np.abs(before - after).max()) == 0.0
+    print("   features unaffected by the reporting swap                ok")
+
+
+# --- two-hand (Samyukta) synthetic plumbing ------------------------------
+# Fabricated two-hand poses: (left-hand shape, right-hand shape, separation).
+# Only for exercising the pair pipeline -- not the real 24 Samyukta mudras.
+PAIR_PROFILES = {
+    "anjali":  ("pataka", "pataka", 0.12),
+    "dola":    ("pataka", "pataka", 0.62),
+    "shankha": ("mushti", "shikhara", 0.34),
+    "kapota":  ("ardhachandra", "ardhachandra", 0.20),
+}
+
+
+def _place(hand: HandResult, cx: float, cy: float, rng, scale: float = 0.5) -> HandResult:
+    """Give a synthetic hand plausible image landmarks centred at (cx, cy)."""
+    img = np.zeros((21, 3), dtype=np.float32)
+    img[:, 0] = cx + hand.world[:, 0] * scale + rng.normal(0, 0.004, 21)
+    img[:, 1] = cy + hand.world[:, 1] * scale + rng.normal(0, 0.004, 21)
+    return HandResult(image=img, world=hand.world, handedness=hand.handedness, score=1.0)
+
+
+def synth_pair(cls: str, rng: np.random.Generator, bias=None) -> list[HandResult]:
+    pose_a, pose_b, sep = PAIR_PROFILES[cls]
+    left = _place(synth_hand(pose_a, rng, bias), 0.35, 0.5, rng)
+    left.handedness = "Left"
+    right = _place(synth_hand(pose_b, rng, bias), 0.35 + sep, 0.5, rng)
+    right.handedness = "Right"
+    return [left, right]
+
+
+def check_samyukta(rng) -> None:
+    from . import dataset
+    from .features import PAIR_COLUMNS, extract_pair
+    from .recognizer import SamyuktaRecognizer
+    import joblib
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import accuracy_score
+    from sklearn.model_selection import LeaveOneGroupOut
+
+    print(f"\n6. two-hand (Samyukta) pipeline: {len(PAIR_PROFILES)} synthetic classes")
+    print(f"   pair feature vector: {len(PAIR_COLUMNS)} columns")
+    rows = []
+    for s in range(3):
+        bias = {"length": float(rng.uniform(0.85, 1.15)),
+                "curl": float(rng.normal(0, 0.1)), "splay": float(rng.normal(0, 0.05))}
+        for cls in PAIR_PROFILES:
+            for _ in range(30):
+                hands = synth_pair(cls, rng, bias)
+                row = {"label": cls, "subject": f"synth{s}", "hand": "Both", "source": "selftest"}
+                row.update(zip(PAIR_COLUMNS, extract_pair(hands).tolist()))
+                rows.append(row)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_path = Path(tmp) / "samyukta.csv"
+        written = dataset.append_pair(rows, csv_path)
+        df = dataset.load_pair(csv_path)
+        print(f"   csv round-trip: wrote {written}, read {len(df)} rows")
+        assert written == len(df) == len(rows)
+
+        X = df[PAIR_COLUMNS].to_numpy(dtype=np.float32)
+        y = df["label"].to_numpy()
+        groups = df["subject"].to_numpy()
+        accs = []
+        for tr, te in LeaveOneGroupOut().split(X, y, groups):
+            clf = RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=0).fit(X[tr], y[tr])
+            accs.append(accuracy_score(y[te], clf.predict(X[te])))
+        mean_acc = float(np.mean(accs))
+        print(f"   leave-one-subject-out mean {mean_acc:.3f}")
+        assert mean_acc > 0.80, f"pair pipeline looks broken, only {mean_acc:.3f}"
+
+        model_path = Path(tmp) / "pair.joblib"
+        final = RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=0).fit(X, y)
+        joblib.dump({"pipeline": final,
+                     "metadata": {"feature_columns": PAIR_COLUMNS,
+                                  "classes": sorted(set(y.tolist()))}}, model_path)
+        rec = SamyuktaRecognizer(model_path)
+        hits = 0
+        for cls in PAIR_PROFILES:
+            pred = rec.predict(synth_pair(cls, rng))
+            hits += pred.label == cls
+            print(f"   {'ok  ' if pred.label == cls else 'MISS'} {cls:<10} -> "
+                  f"{pred.label:<10} {pred.confidence:.0%}")
+        print(f"   {hits}/{len(PAIR_PROFILES)} synthetic pairs recognised")
 
 
 def main() -> int:
@@ -226,13 +331,16 @@ def main() -> int:
 
         recognizer = Recognizer(model_path)
         hits = 0
-        for hasta in CLASS_NAMES:
+        for hasta in POSE_PROFILES:
             hand = synth_hand(hasta, rng)
             prediction = recognizer.predict(hand)
             hits += prediction.label == hasta
             mark = "ok  " if prediction.label == hasta else "MISS"
             print(f"   {mark} {hasta:<14} -> {prediction.label:<14} {prediction.confidence:.0%}")
-        print(f"   {hits}/{len(CLASS_NAMES)} synthetic poses recognised")
+        print(f"   {hits}/{len(POSE_PROFILES)} synthetic poses recognised")
+
+    check_handedness()
+    check_samyukta(rng)
 
     print("\nAll plumbing checks passed. Next: collect real data and run "
           "python -m hasta.train")

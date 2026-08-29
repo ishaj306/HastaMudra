@@ -11,3 +11,6 @@ venv/
 # temporary downloads
 models/*.part
 data/images/
+
+# machine-specific handedness calibration
+.hasta.json

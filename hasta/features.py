@@ -211,3 +211,88 @@ def palm_orientation(hand: HandResult) -> str:
     if axis == 1:
         return "downwards" if ny > 0 else "upwards"
     return "sideways"
+
+
+# --------------------------------------------------------------------------
+# two-hand (Samyukta) features
+# --------------------------------------------------------------------------
+# A Samyukta mudra is ONE gesture made from two hands, so its descriptor is the
+# two single-hand shape vectors plus how the hands are arranged relative to each
+# other. Per-hand shape reuses SHAPE_COLUMNS (already rotation/scale/chirality
+# invariant); the inter-hand block is what actually separates, say, Anjali
+# (palms together) from Dola (hands apart at the sides).
+#
+# MediaPipe world landmarks are centred per hand and do NOT share an origin, so
+# inter-hand *position* is measured from image landmarks (a shared frame),
+# scaled by palm length to stay distance-invariant. Inter-hand *orientation*
+# uses each hand's world-derived palm normal, which is comparable across hands.
+
+INTER_COLUMNS = [
+    "hands_dist", "hands_dx", "hands_dy",
+    "palms_dist", "palms_dx", "palms_dy",
+    "tip_min", "tip_mean",
+    "normal_dot", "dir_dot",
+    "a_is_left", "b_is_left",
+]
+PAIR_COLUMNS = (
+    [f"a_{c}" for c in SHAPE_COLUMNS]
+    + [f"b_{c}" for c in SHAPE_COLUMNS]
+    + INTER_COLUMNS
+)
+
+
+def order_pair(hands: list[HandResult]) -> tuple[HandResult, HandResult]:
+    """Deterministically order two hands: leftmost-in-image first.
+
+    The selfie flip is applied identically to every frame, so this ordering is
+    stable across the whole dataset even though it is not tied to physical side.
+    """
+    if len(hands) != 2:
+        raise ValueError(f"need exactly two hands, got {len(hands)}")
+    return tuple(sorted(hands, key=lambda h: float(h.image[WRIST, 0])))  # type: ignore[return-value]
+
+
+def _image_scale(hand: HandResult) -> float:
+    span = hand.image[MIDDLE_MCP, :2] - hand.image[WRIST, :2]
+    n = float(np.linalg.norm(span))
+    return n if n > EPS else 1.0
+
+
+def extract_pair(hands: list[HandResult]) -> np.ndarray:
+    """Feature vector for one two-hand mudra, ordered as ``PAIR_COLUMNS``."""
+    a, b = order_pair(hands)
+
+    shape_idx = [FEATURE_COLUMNS.index(c) for c in SHAPE_COLUMNS]
+    fa = extract(a)[shape_idx]
+    fb = extract(b)[shape_idx]
+
+    scale = 0.5 * (_image_scale(a) + _image_scale(b))
+    wa, wb = a.image[WRIST, :2], b.image[WRIST, :2]
+    pa = a.image[list(PALM_POINTS), :2].mean(axis=0)
+    pb = b.image[list(PALM_POINTS), :2].mean(axis=0)
+
+    dw = (wb - wa) / scale
+    dp = (pb - pa) / scale
+
+    tips_a = a.image[[TIPS[n] for n in FINGER_NAMES], :2]
+    tips_b = b.image[[TIPS[n] for n in FINGER_NAMES], :2]
+    tip_dists = np.linalg.norm(tips_a[:, None, :] - tips_b[None, :, :], axis=2) / scale
+
+    na, _, _ = hand_frame(a.world.astype(np.float64))
+    nb, _, _ = hand_frame(b.world.astype(np.float64))
+    normal_dot = float(np.dot(na[2], nb[2]))
+    dir_dot = float(np.dot(na[1], nb[1]))
+
+    inter = [
+        float(np.linalg.norm(dw)), float(dw[0]), float(dw[1]),
+        float(np.linalg.norm(dp)), float(dp[0]), float(dp[1]),
+        float(tip_dists.min()), float(tip_dists.mean()),
+        normal_dot, dir_dot,
+        1.0 if a.handedness.lower().startswith("l") else 0.0,
+        1.0 if b.handedness.lower().startswith("l") else 0.0,
+    ]
+    return np.concatenate([fa, fb, np.asarray(inter, dtype=np.float32)]).astype(np.float32)
+
+
+def pair_as_dict(hands: list[HandResult]) -> dict[str, float]:
+    return dict(zip(PAIR_COLUMNS, extract_pair(hands).tolist()))

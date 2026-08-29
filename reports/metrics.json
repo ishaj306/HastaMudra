@@ -1,5 +1,6 @@
 {
   "model": "svm",
+  "category": "asamyukta",
   "feature_columns": [
     "c0_x",
     "c0_y",
@@ -122,19 +123,20 @@
     "mushti",
     "pataka",
     "shikhara",
+    "suchi",
     "tripataka"
   ],
-  "n_samples": 1205,
+  "n_samples": 1355,
   "subjects": [
     "isha"
   ],
-  "trained_at": "2026-08-15T09:40:04+00:00",
+  "trained_at": "2026-08-29T14:15:51+00:00",
   "cv_macro_f1": {
-    "rf": 0.990859542112668,
-    "svm": 0.9966796332314534,
-    "knn": 0.9875202729943989,
-    "logreg": 0.991755782856349,
-    "tree": 0.9510813075994331
+    "rf": 0.9911298969677216,
+    "svm": 0.9985181068815411,
+    "knn": 0.9896470326136294,
+    "logreg": 0.9889511292109716,
+    "tree": 0.951310899381609
   },
   "holdout": {
     "accuracy": 1.0,

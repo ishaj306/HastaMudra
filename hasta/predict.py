@@ -1,7 +1,10 @@
-"""Recognise a Hasta in a still image.
+"""Recognise a Kathak Hasta in a still image.
 
     python -m hasta.predict photo.jpg
     python -m hasta.predict photo.jpg --show --check pataka
+
+One hand in the image -> Asamyukta (single-hand) prediction with hand side.
+Two hands -> Samyukta (two-hand) prediction, if that model has been trained.
 """
 
 from __future__ import annotations
@@ -13,35 +16,36 @@ import cv2
 
 from . import config
 from .feedback import summarise
-from .features import finger_states, palm_orientation
+from .features import finger_states, order_pair, palm_orientation
 from .hastas import get
-from .landmarks import HandDetector, ModelMissingError, draw_landmarks
-from .recognizer import Recognizer
+from .landmarks import HandDetector, ModelMissingError, draw_landmarks, physical_side
+from .recognizer import load_recognizers
 
 
-def describe(prediction, hand) -> None:
+def _describe(prediction, category) -> None:
     hasta = prediction.hasta
-    print(f"\n  {prediction.name}    confidence {prediction.confidence:.1%}")
+    type_label = "Samyukta Hasta (two-hand)" if category == "samyukta" else "Asamyukta Hasta (single-hand)"
+    print(f"\n  MUDRA       : {prediction.name}")
+    print(f"  TYPE        : {type_label}")
+    print(f"  CONFIDENCE  : {prediction.confidence:.1%}")
     if hasta:
-        print(f"  {hasta.category} (single-hand gesture)")
-        print(f"  Configuration : {hasta.configuration}")
-        print(f"  Meaning       : {hasta.meaning}")
+        print(f"  KATHAK USE  : {hasta.meaning}")
+        if hasta.configuration:
+            print(f"  SHAPE       : {hasta.configuration}")
         if not hasta.verified:
-            print("                  (unverified -- confirm with a Kathak reference)")
-    print(f"  Hand          : {hand.handedness}")
-    print(f"  Palm faces    : {palm_orientation(hand)}")
-    states = finger_states(hand)
-    print("  Fingers       : " + ", ".join(f"{k} {v}" for k, v in states.items()))
-    print("\n  Alternatives:")
+            print("                (use description unverified -- confirm with your syllabus)")
+    print("\n  alternatives:")
     for label, prob in prediction.top(3):
-        print(f"    {get(label).name if get(label) else label:<16} {prob:.1%}")
+        name = get(label).name if get(label) else label
+        print(f"    {name:<18} {prob:.1%}")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Recognise a Hasta in an image.")
+    parser = argparse.ArgumentParser(description="Recognise a Kathak Hasta in an image.")
     parser.add_argument("image", type=Path)
-    parser.add_argument("--model", default=str(config.CLASSIFIER_PATH))
-    parser.add_argument("--check", help="also grade the image against this target Hasta")
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--samyukta-model", default=None)
+    parser.add_argument("--check", help="also grade the image against this single-hand target")
     parser.add_argument("--show", action="store_true", help="display the annotated image")
     args = parser.parse_args()
 
@@ -51,34 +55,57 @@ def main() -> int:
         return 1
 
     try:
-        detector = HandDetector(video_mode=False, num_hands=1)
-        recognizer = Recognizer(args.model)
-    except (ModelMissingError, FileNotFoundError) as exc:
+        detector = HandDetector(video_mode=False, num_hands=2)
+    except ModelMissingError as exc:
         print(exc)
+        return 1
+    single, pair = load_recognizers(args.model, args.samyukta_model)
+    if single is None and pair is None:
+        print("No trained model found. Train one first:  python -m hasta.train")
+        detector.close()
         return 1
 
     try:
-        hand = detector.detect_one(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        hands = detector.detect(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     finally:
         detector.close()
 
-    if hand is None:
+    if not hands:
         print("No hand detected in the image.")
         return 2
 
-    prediction = recognizer.predict(hand)
-    describe(prediction, hand)
+    if len(hands) >= 2 and pair is not None:
+        prediction = pair.predict(list(order_pair(hands[:2])))
+        category, hand_label = "samyukta", "Both Hands"
+        primary = max(hands, key=lambda h: h.score)
+    else:
+        primary = max(hands, key=lambda h: h.score)
+        if single is None:
+            print("Two hands found but only the two-hand model is untrained, "
+                  "and vice versa. Nothing to predict with.")
+            return 2
+        prediction = single.predict(primary)
+        category = "asamyukta"
+        hand_label = f"{physical_side(primary.handedness)} Hand"
+
+    _describe(prediction, category)
+    print(f"  HAND(S)     : {hand_label}")
+    if category == "asamyukta":
+        print(f"  palm faces  : {palm_orientation(primary)}")
+        states = finger_states(primary)
+        print("  fingers     : " + ", ".join(f"{k} {v}" for k, v in states.items()))
 
     if args.check:
-        passed, checks, orientation = summarise(hand, args.check.lower())
-        print(f"\n  Grading against {args.check}: {'correct' if passed else 'not yet'}")
+        passed, checks, _ = summarise(primary, args.check.lower())
+        print(f"\n  grading against {args.check}: {'correct' if passed else 'not yet'}")
         for check in checks:
             print(f"    {check}")
 
     if args.show:
-        draw_landmarks(image, hand)
-        cv2.putText(image, f"{prediction.name}  {prediction.confidence:.0%}",
-                    (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 220, 255), 2, cv2.LINE_AA)
+        for hnd in hands:
+            draw_landmarks(image, hnd)
+        cv2.putText(image, f"{prediction.name}  {prediction.confidence:.0%}  ({hand_label})",
+                    (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 220, 255), 2, cv2.LINE_AA)
         cv2.imshow("Hasta - prediction", image)
         cv2.waitKey(0)
         cv2.destroyAllWindows()
