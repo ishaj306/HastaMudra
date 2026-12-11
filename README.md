@@ -66,6 +66,19 @@ plumbing without a camera:
 python -m hasta.selftest
 ```
 
+The same checks, plus tests that the committed single-hand model loads and
+predicts, run under pytest (this is what CI runs; no camera and no downloaded
+model needed):
+
+```bash
+pip install pytest
+pytest -q
+```
+
+> **Model files are pickles.** `*.joblib` files are loaded with `joblib.load`,
+> which can execute code. Only pass `--model` / `--samyukta-model` files that
+> you trained yourself or got from a source you trust.
+
 Every command prints a few MediaPipe startup lines to stderr (`oneDNN custom
 operations are on`, `Feedback manager requires a model...`). They come from its
 C++ layer and cannot be turned off. Ignore them.
@@ -191,7 +204,9 @@ hasta/
   realtime.py      live camera + learning mode
   selftest.py      synthetic end-to-end check (six checks)
 data/    landmarks.csv, landmarks_samyukta.csv, images/
-models/  hand_landmarker.task, hasta_clf.joblib, hasta_samyukta_clf.joblib
+models/  hand_landmarker.task, hasta_clf.joblib
+         (+ hasta_samyukta_clf.joblib once the two-hand model is trained)
+tests/   pytest suite (wraps the self-test, model loading)
 reports/ metrics*.json, confusion_*.png
 ```
 
