@@ -14,7 +14,6 @@ from pathlib import Path
 
 import cv2
 
-from . import config
 from .feedback import summarise
 from .features import finger_states, order_pair, palm_orientation
 from .hastas import get
@@ -81,8 +80,10 @@ def main() -> int:
     else:
         primary = max(hands, key=lambda h: h.score)
         if single is None:
-            print("Two hands found but only the two-hand model is untrained, "
-                  "and vice versa. Nothing to predict with.")
+            # Reached only with one hand in view and no single-hand model: the
+            # two-hand model exists (both missing is handled above) but needs two hands.
+            print("One hand found, but only the two-hand (Samyukta) model is trained. "
+                  "Train the single-hand model:  python -m hasta.train")
             return 2
         prediction = single.predict(primary)
         category = "asamyukta"

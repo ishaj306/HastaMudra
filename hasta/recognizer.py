@@ -40,6 +40,8 @@ class Recognizer:
             raise FileNotFoundError(
                 f"No trained model at {path}.\nTrain one first:  python -m hasta.train"
             )
+        # joblib files are pickles: loading one runs code. Only load models you
+        # trained yourself or obtained from a source you trust.
         bundle = joblib.load(path)
         self.pipeline = bundle["pipeline"]
         self.metadata: dict = bundle.get("metadata", {})
@@ -49,12 +51,7 @@ class Recognizer:
 
     def predict(self, hand: HandResult) -> Prediction:
         vector = extract(hand)[self._indices].reshape(1, -1)
-        if hasattr(self.pipeline, "predict_proba"):
-            probs = self.pipeline.predict_proba(vector)[0]
-        else:  # decision_function fallback, squashed to a comparable scale
-            scores = np.atleast_2d(self.pipeline.decision_function(vector))[0]
-            exp = np.exp(scores - scores.max())
-            probs = exp / exp.sum()
+        probs = _probabilities(self.pipeline, vector)
         order = int(np.argmax(probs))
         return Prediction(
             label=str(self.classes[order]),
@@ -64,6 +61,7 @@ class Recognizer:
 
 
 def _probabilities(pipeline, vector: np.ndarray) -> np.ndarray:
+    """Class probabilities; decision_function scores are softmaxed as a fallback."""
     if hasattr(pipeline, "predict_proba"):
         return pipeline.predict_proba(vector)[0]
     scores = np.atleast_2d(pipeline.decision_function(vector))[0]
@@ -81,6 +79,8 @@ class SamyuktaRecognizer:
                 f"No trained two-hand model at {path}.\n"
                 "Train one first:  python -m hasta.train --category samyukta"
             )
+        # joblib files are pickles: loading one runs code. Only load models you
+        # trained yourself or obtained from a source you trust.
         bundle = joblib.load(path)
         self.pipeline = bundle["pipeline"]
         self.metadata: dict = bundle.get("metadata", {})
