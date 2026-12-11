@@ -27,7 +27,6 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import config
 from .feedback import REQUIREMENTS, evaluate
 from .hastas import CLASS_NAMES, display, get
 from .landmarks import (

@@ -24,7 +24,7 @@ import numpy as np
 
 from .features import FEATURE_COLUMNS, SHAPE_COLUMNS, canonicalise, extract
 from .hastas import CLASS_NAMES  # noqa: F401  (kept for reference)
-from .landmarks import FINGERS, HandResult
+from .landmarks import HandResult
 
 RNG_SEED = 7
 
